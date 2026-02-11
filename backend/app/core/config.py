@@ -6,5 +6,20 @@ class Settings(BaseSettings):
 
     cors_origins: list[str] = ["http://localhost:3000"]
 
+    # --- LLM ---
+    anthropic_api_key: str = "placeholder-anthropic-key"
+    openai_api_key: str = "placeholder-openai-key"
+    llm_primary_provider: str = "anthropic"
+    llm_default_model: str = "claude-sonnet-4-6"
+    llm_default_embedding_model: str = "text-embedding-3-small"
+    llm_request_timeout_seconds: float = 30.0
+    llm_cache_default_ttl_seconds: int = 60 * 60 * 24 * 7  # 7 days
+
+    # --- Redis ---
+    redis_url: str = "redis://localhost:6379/0"
+
+    # --- Postgres ---
+    database_url: str = "postgresql+asyncpg://rcm:rcm@localhost:5432/rcm"
+
 
 settings = Settings()
