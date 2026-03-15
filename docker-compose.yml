@@ -1,6 +1,8 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    # pgvector/pgvector ships Postgres 16 + the `vector` extension preinstalled,
+    # which the RAG pipeline (see app/db/migrations/0001_knowledge_chunks.sql) needs.
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: rcm
       POSTGRES_PASSWORD: rcm
