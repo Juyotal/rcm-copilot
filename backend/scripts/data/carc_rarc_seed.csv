@@ -1,0 +1,31 @@
+code_type,code,description
+CARC,1,Deductible Amount.
+CARC,2,Coinsurance Amount.
+CARC,3,Co-payment Amount.
+CARC,4,The procedure code is inconsistent with the modifier used.
+CARC,5,The procedure code/type of bill is inconsistent with the place of service.
+CARC,6,The procedure/revenue code is inconsistent with the patient's age.
+CARC,7,The procedure/revenue code is inconsistent with the patient's gender.
+CARC,11,The diagnosis is inconsistent with the procedure.
+CARC,16,Claim/service lacks information or has submission/billing error(s).
+CARC,18,Exact duplicate claim/service.
+CARC,22,This care may be covered by another payer per coordination of benefits.
+CARC,27,Expenses incurred after coverage terminated.
+CARC,29,The time limit for filing has expired.
+CARC,45,Charge exceeds fee schedule/maximum allowable or contracted/legislated fee arrangement.
+CARC,50,These are non-covered services because this is not deemed a medical necessity by the payer.
+CARC,96,Non-covered charge(s).
+CARC,97,The benefit for this service is included in the payment/allowance for another service/procedure that has already been adjudicated.
+CARC,109,Claim/service not covered by this payer/contractor.
+CARC,151,Payment adjusted because the payer deems the information submitted does not support this many/frequency of services.
+CARC,167,This (these) diagnosis(es) is (are) not covered.
+CARC,197,Precertification/authorization/notification/pre-treatment absent.
+CARC,204,This service/equipment/drug is not covered under the patient's current benefit plan.
+RARC,M1,X-ray not taken within the past 12 months or near enough to the start of treatment.
+RARC,M2,Not paid separately when the patient is an inpatient.
+RARC,N4,Missing/incomplete/invalid prior insurance carrier EOB.
+RARC,N20,Service not payable with other service rendered on the same date.
+RARC,N115,This decision was based on a Local Coverage Determination (LCD).
+RARC,N130,Consult plan benefit documents/guidelines for information about restrictions for this service.
+RARC,N362,The number of days or units of service exceeds our acceptable maximum.
+RARC,N702,Decision based on review of previously adjudicated claims or for claims in process for the same/similar type of services.
