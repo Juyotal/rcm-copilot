@@ -206,6 +206,94 @@ pre-commit run --all-files
 
 ---
 
+## Knowledge base & RAG
+
+The RAG pipeline backs the Denial Decoder and Prior Auth features. It stores
+chunks in `knowledge_chunks` (pgvector + GIN tsvector) and queries them with
+`HybridRetriever` — cosine similarity + Postgres FTS merged via Reciprocal
+Rank Fusion. See [`backend/app/llm/retrievers/`](backend/app/llm/retrievers/).
+
+Three namespaces are reserved; only the first is populated at MVP:
+
+| Namespace       | Contents                                    | Status   |
+| --------------- | ------------------------------------------- | -------- |
+| `carc_rarc`     | X12 Claim Adjustment / Remittance codes     | populated |
+| `payer_policy`  | Per-payer prior auth requirements           | later    |
+| `cms_lcd`       | CMS Local Coverage Determinations           | later    |
+
+### One-time setup
+
+Apply the pgvector migration after `make dev` has the stack up:
+
+```bash
+docker compose exec postgres \
+  psql -U rcm -d rcm -f /app/app/db/migrations/0001_knowledge_chunks.sql
+```
+
+(The dev `postgres` service uses the `pgvector/pgvector:pg16` image, so the
+`vector` extension is available — the migration just enables it and creates
+the table + HNSW + FTS indexes.)
+
+### Ingesting CARC/RARC codes
+
+The CLI lives at [`backend/scripts/ingest_carc_rarc.py`](backend/scripts/ingest_carc_rarc.py).
+Run it inside the backend container so it picks up the same env vars the API uses:
+
+```bash
+# Default: load the bundled seed CSV (30 codes, ships in the repo)
+docker compose run --rm backend python -m scripts.ingest_carc_rarc
+
+# Try a remote URL first; fall back to the seed CSV on any failure
+docker compose run --rm backend python -m scripts.ingest_carc_rarc \
+  --url https://example.com/carc_rarc.csv
+
+# Force a specific local CSV (skips the fetcher entirely)
+docker compose run --rm backend python -m scripts.ingest_carc_rarc \
+  --csv /app/scripts/data/carc_rarc_seed.csv
+```
+
+The ingest is **idempotent** — re-running upserts on `(namespace, source_id)`
+and refreshes the embedding. Embeddings flow through the LLM gateway, so a
+second run reads from the Redis cache and is effectively free.
+
+CSV format (`code_type` is `CARC` or `RARC`):
+
+```csv
+code_type,code,description
+CARC,4,The procedure code is inconsistent with the modifier used.
+RARC,N4,Missing/incomplete/invalid prior insurance carrier EOB.
+```
+
+### Querying
+
+```python
+from app.llm.retrievers import HybridRetriever, CARC_RARC_NAMESPACE
+
+retriever = HybridRetriever(gateway, engine)
+chunks = await retriever.search(
+    query="claim denied because of missing modifier",
+    namespace=CARC_RARC_NAMESPACE,
+    top_k=5,
+)
+```
+
+`HybridRetriever.search` accepts an optional `filters` dict that maps top-level
+metadata keys to values, e.g. `{"code_type": "CARC"}`.
+
+### Tests
+
+Unit tests cover RRF fusion, CSV parsing, chunk formatting, and graceful
+fallback when the remote fetch fails. Integration tests run `HybridRetriever`
+end-to-end against an in-memory fake of Postgres (parses the SQL and executes
+it in Python over a 10-row fixture). Asserts both exact-code match (`CO-4` →
+`CARC-4`) and semantic retrieval (`"missing modifier"` → `CARC-4`).
+
+```bash
+make test-backend
+```
+
+---
+
 ## Next steps
 
 The scaffold intentionally contains no business logic, LLM calls, auth, or
