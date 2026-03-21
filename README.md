@@ -294,8 +294,99 @@ make test-backend
 
 ---
 
+## Denial Decoder API
+
+`POST /api/v1/denials/explain` takes a CARC code (optionally a RARC code,
+payer, and free-text claim context) and returns a plain-English explanation,
+the likely root cause, concrete next steps, and a draft first-level appeal
+letter. The response also includes the sources the explanation was grounded
+in and an LLM-cost/latency breakdown.
+
+The endpoint is rate-limited at **30 req/min per IP** (keyed on the client
+address until auth lands in component #5).
+
+### Request
+
+```json
+{
+  "carc_code":     "CO-4",
+  "rarc_code":     "N519",
+  "payer":         "Aetna",
+  "claim_context": "Office visit on 2026-02-10, modifier 25 applied"
+}
+```
+
+`carc_code` is required; the others are optional. Group-code prefixes are
+accepted in any common form (`CO-4`, `CARC-4`, `4`, `PR-4` all match the same
+chunk in the knowledge base).
+
+### Response
+
+```json
+{
+  "explanation": "The procedure code is inconsistent with the modifier used …",
+  "root_cause":  "Wrong modifier appended to CPT line.",
+  "next_steps": [
+    "Pull the original chart note.",
+    "Verify the correct modifier per CPT guidance.",
+    "Resubmit with the corrected modifier."
+  ],
+  "appeal_letter_draft": "[PROVIDER NAME] – [DATE] …",
+  "confidence": "high",
+  "sources": [
+    { "code": "CARC-4", "excerpt": "Code: CARC-4 …" }
+  ],
+  "llm_metadata": {
+    "model":      "claude-sonnet-4-6",
+    "cost_cents": 5.21,
+    "latency_ms": 980,
+    "cache_hit":  false
+  }
+}
+```
+
+`confidence` is derived from retrieval signals, not the LLM:
+
+| Value    | Meaning                                                          |
+|----------|------------------------------------------------------------------|
+| `high`   | Exact CARC match plus another supporting chunk (RARC, neighbour) |
+| `medium` | Exact CARC match only                                            |
+| `low`    | No exact CARC match (likely a typo or a code not yet in the KB)  |
+
+A `low` response still returns a body — the LLM is told to flag the gap in
+the explanation rather than fabricating payer-specific rules. Appeal letters
+always use bracketed placeholders (`[PATIENT NAME]`, `[CLAIM NUMBER]`, etc.)
+instead of inventing patient or claim details.
+
+### Errors
+
+| Status | When                                                              |
+|--------|-------------------------------------------------------------------|
+| 422    | Body fails Pydantic validation (blank `carc_code`, etc.)          |
+| 429    | Rate limit exceeded                                               |
+| 502    | LLM is unavailable, or returned malformed JSON                    |
+
+### curl example
+
+```bash
+curl -X POST http://localhost:8000/api/v1/denials/explain \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "carc_code":     "CO-4",
+    "rarc_code":     "N519",
+    "payer":         "Aetna",
+    "claim_context": "Office visit on 2026-02-10, modifier 25 applied"
+  }' | jq
+```
+
+The CARC/RARC knowledge base must be populated first (see *Knowledge base &
+RAG → Ingesting CARC/RARC codes* above) or the response will degrade to
+`confidence: "low"`.
+
+---
+
 ## Next steps
 
-The scaffold intentionally contains no business logic, LLM calls, auth, or
-database code. Those land in subsequent commits alongside the three MVP
-features.
+The next milestones are the Denial Decoder frontend (component #4) and
+Clerk-based auth (component #5), at which point the rate limiter switches
+from IP-keyed to user-id-keyed.
