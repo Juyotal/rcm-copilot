@@ -144,15 +144,16 @@ docker compose build backend
 
 ## Frontend
 
-Next.js 14 App Router. `app/page.tsx` is a client component that calls
-`GET /health` through `lib/api.ts`. `NEXT_PUBLIC_API_URL` points the browser at
+Next.js 14 App Router. `app/page.tsx` is a health-check landing page and
+`app/denials/decode/page.tsx` is the Denial Decoder UI (component #4 — see
+*Denial Decoder UI* below). `NEXT_PUBLIC_API_URL` points the browser at
 `http://localhost:8000` by default.
 
-shadcn/ui is initialized (see `components.json`) but no components are
-installed yet. Add one with:
+shadcn/ui is configured (see `components.json`) with hand-rolled primitives
+under `components/ui/`. Add another via the CLI when needed:
 
 ```bash
-docker compose run --rm frontend pnpm dlx shadcn@latest add button
+docker compose run --rm frontend pnpm dlx shadcn@latest add <component>
 ```
 
 Hot reload works because `frontend/app`, `frontend/components`, and
@@ -385,8 +386,57 @@ RAG → Ingesting CARC/RARC codes* above) or the response will degrade to
 
 ---
 
+## Denial Decoder UI
+
+The frontend page at **`/denials/decode`** is the first user-facing surface.
+Two-column on desktop (form left, results right), single-column on mobile.
+
+- **Form** (`components/denials/denial-form.tsx`) — react-hook-form +
+  zodResolver. CARC code is a cmdk-backed combobox seeded with the 40 most
+  common CARCs from `reference-data.ts`; payer is a similar combobox seeded
+  with 20 top US payers. Both accept free-text entries — the lists are hints,
+  not enums. Claim context is capped at 500 chars with a live counter.
+- **Results** (`components/denials/denial-results.tsx`) — four tabs
+  (Explanation, Root cause, Next steps, Appeal letter) with a confidence
+  badge pinned to the top-right and a muted metadata strip
+  (`llm-metadata-strip.tsx`) in the card footer showing the model, cost in
+  cents, latency, and a cache-hit indicator.
+- **Appeal letter** (`appeal-letter-panel.tsx`) — toggles between a styled
+  preview and an editable Textarea, with Copy and Reset buttons.
+- **States** — `results-skeleton.tsx` for loading (no spinners), plus
+  dedicated `empty-state.tsx` and `error-state.tsx` components. Errors are
+  routed through `DenialApiError` in `lib/api/denials.ts` so 429
+  (rate-limited), 502 (LLM down), and 4xx (validation) each get distinct
+  user-facing copy. Success and failure also fire sonner toasts.
+
+Frontend-side rate-limit and error handling lives in `lib/api/denials.ts`;
+network state is managed by `@tanstack/react-query` via a single QueryClient
+mounted in `components/providers.tsx`.
+
+### Running locally
+
+```bash
+docker compose up        # backend on :8000, frontend on :3000
+open http://localhost:3000/denials/decode
+```
+
+The backend's CORS allowlist (`backend/app/core/config.py → cors_origins`)
+already includes `http://localhost:3000`; override with
+`CORS_ORIGINS=...` in `backend/.env` for any other origin.
+
+### Tests
+
+```bash
+cd frontend && pnpm test
+```
+
+Vitest covers the zod schema (`components/denials/__tests__/schema.test.ts`)
+and the API client error mapping (`lib/api/__tests__/denials.test.ts`).
+
+---
+
 ## Next steps
 
-The next milestones are the Denial Decoder frontend (component #4) and
-Clerk-based auth (component #5), at which point the rate limiter switches
-from IP-keyed to user-id-keyed.
+The next milestone is Clerk-based auth (component #5), at which point the
+rate limiter switches from IP-keyed to user-id-keyed and the Denial Decoder
+page gains a sign-in wall.

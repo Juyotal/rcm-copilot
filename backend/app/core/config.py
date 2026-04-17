@@ -21,5 +21,15 @@ class Settings(BaseSettings):
     # --- Postgres ---
     database_url: str = "postgresql+asyncpg://rcm:rcm@localhost:5432/rcm"
 
+    # --- Clerk (auth) ---
+    # Issuer is the Clerk Frontend API URL, e.g. https://clean-walrus-12.clerk.accounts.dev.
+    # JWKS is fetched from `${issuer}/.well-known/jwks.json` and cached in-process.
+    clerk_jwt_issuer: str = ""
+    clerk_jwks_url: str = ""  # optional override; derived from issuer when blank
+    # Audience is optional on Clerk (free tier doesn't require it). When set,
+    # the verifier enforces it; when blank, the `aud` claim is not checked.
+    clerk_jwt_audience: str = ""
+    clerk_jwks_cache_seconds: int = 60 * 60  # 1 hour
+
 
 settings = Settings()
