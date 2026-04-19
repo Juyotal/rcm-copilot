@@ -40,9 +40,6 @@ async def explain_denial(
     service: DenialService = Depends(get_denial_service),
     user: User = Depends(get_current_user),
 ) -> DenialExplainResponse:
-    # Expose user_id on request.state so the slowapi key_func can switch
-    # from IP-based to user-based limiting for this request.
-    request.state.user_id = str(user.id)
     try:
         return await service.explain(payload, user_id=str(user.id))
     except MalformedLLMOutputError as exc:

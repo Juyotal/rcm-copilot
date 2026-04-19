@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.auth.clerk import (
@@ -46,6 +46,7 @@ def get_user_repository() -> UserRepository:
 
 
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     verifier: ClerkJWTVerifier = Depends(get_verifier),
     repo: UserRepository = Depends(get_user_repository),
@@ -75,7 +76,13 @@ async def get_current_user(
     # provisioning code path falls back to a synthetic placeholder.
     email = claims.email or f"{claims.clerk_user_id}@users.noreply.clerk"
 
-    return await repo.get_or_create(
+    user = await repo.get_or_create(
         clerk_user_id=claims.clerk_user_id,
         email=email,
     )
+
+    # Expose on request.state so slowapi's key_func (which runs after
+    # dep resolution but before the handler body) can key the limiter
+    # per-user instead of per-IP.
+    request.state.user_id = str(user.id)
+    return user

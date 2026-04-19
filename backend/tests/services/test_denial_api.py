@@ -17,11 +17,13 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.api.deps import get_denial_service
+from app.auth.deps import get_user_repository, get_verifier
 from app.llm.gateway import LLMResponse, LLMUnavailableError
 from app.llm.retrievers.hybrid_retriever import HybridRetriever
 from app.llm.retrievers.types import CARC_RARC_NAMESPACE
 from app.main import app
 from app.services.denial_service import DenialService
+from tests.auth.fakes import FakeUserRepository, FakeVerifier
 
 
 # ---------------------------------------------------------------------
@@ -208,7 +210,18 @@ def _install_service(llm_response: LLMResponse | Exception) -> _StubLLM:
 
 
 @pytest.fixture(autouse=True)
-def _clear_overrides():
+def _install_auth():
+    """All requests in this module include a valid bearer token.
+
+    The auth gate is exercised separately in tests/auth/test_auth.py;
+    here we just want past the gate so the denial logic itself stays
+    the focus of these tests.
+    """
+    verifier = FakeVerifier()
+    verifier.register("test-token", clerk_user_id="user_test", email="t@example.com")
+    repo = FakeUserRepository()
+    app.dependency_overrides[get_verifier] = lambda: verifier
+    app.dependency_overrides[get_user_repository] = lambda: repo
     yield
     app.dependency_overrides.clear()
 
@@ -221,7 +234,11 @@ def _clear_overrides():
 async def _post(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        r = await client.post("/api/v1/denials/explain", json=payload)
+        r = await client.post(
+            "/api/v1/denials/explain",
+            json=payload,
+            headers={"Authorization": "Bearer test-token"},
+        )
     return r.status_code, r.json()
 
 
