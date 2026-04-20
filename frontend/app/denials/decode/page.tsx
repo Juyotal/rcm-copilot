@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@clerk/nextjs";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -26,12 +27,21 @@ import {
 } from "@/lib/api/denials";
 
 export default function DenialDecodePage() {
+  const { getToken } = useAuth();
+
   const mutation = useMutation<
     DenialExplainResponse,
     Error,
     DenialExplainRequest
   >({
-    mutationFn: (body) => explainDenial(body),
+    mutationFn: async (body) => {
+      // Clerk-issued JWTs are short-lived (~1 min by default and
+      // auto-refreshed by the SDK); fetching one per request is the
+      // documented pattern and is just a memory read after the first
+      // call within the token's lifetime.
+      const token = await getToken();
+      return explainDenial(body, { token });
+    },
     onSuccess: (data) => {
       const cached = data.llm_metadata.cache_hit ? " (cached)" : "";
       toast.success(`Denial decoded${cached}`);

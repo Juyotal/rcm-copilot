@@ -57,6 +57,9 @@ export class DenialApiError extends Error {
 }
 
 function userFacingMessage(status: number, fallback?: string): string {
+  if (status === 401) {
+    return "Your session has expired. Please sign in again.";
+  }
   if (status === 429) {
     return "You've hit the rate limit. Wait a moment and try again.";
   }
@@ -76,11 +79,27 @@ function userFacingMessage(status: number, fallback?: string): string {
 
 export async function explainDenial(
   body: DenialExplainRequest,
-  init?: { signal?: AbortSignal },
+  init?: {
+    signal?: AbortSignal;
+    /**
+     * Bearer token for the request. Pass the Clerk session JWT here
+     * (resolved on the client via `useAuth().getToken()`). Omitting
+     * the token is allowed for tests / unauthenticated probing — the
+     * server will respond 401.
+     */
+    token?: string | null;
+  },
 ): Promise<DenialExplainResponse> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (init?.token) {
+    headers["Authorization"] = `Bearer ${init.token}`;
+  }
+
   const response = await fetch(`${API_URL}/api/v1/denials/explain`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body),
     signal: init?.signal,
   });
