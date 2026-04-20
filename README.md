@@ -74,10 +74,11 @@ result.
 rcm-copilot/
 ├── backend/
 │   ├── app/
-│   │   ├── api/           # FastAPI routers (health today, features next)
-│   │   ├── services/      # Business logic (empty)
-│   │   ├── llm/           # LLM adapters (empty)
-│   │   ├── db/            # Database layer (empty)
+│   │   ├── api/           # FastAPI routers (health, denials)
+│   │   ├── auth/          # Clerk JWT verifier + get_current_user dep
+│   │   ├── services/      # Business logic (denial decoder, …)
+│   │   ├── llm/           # LLM gateway + RAG retrievers + prompts
+│   │   ├── db/            # Database layer + migrations
 │   │   └── core/          # Cross-cutting config/utilities
 │   ├── tests/             # pytest + pytest-asyncio
 │   ├── pyproject.toml
@@ -435,8 +436,125 @@ and the API client error mapping (`lib/api/__tests__/denials.test.ts`).
 
 ---
 
+## Authentication (Clerk)
+
+The app is gated by [Clerk](https://clerk.com) on the **free tier** —
+no paid features in use. The home page (`/`) stays public; every other
+feature route (`/denials/*` and anything added later) requires a signed-in
+user.
+
+### One-time setup
+
+1. Create a Clerk application at <https://dashboard.clerk.com>.
+   - Development instance is fine for local dev. Production instance is
+     created later when shipping to Vercel.
+2. From **API keys**, copy the **Publishable key** (`pk_test_...`) and
+   the **Secret key** (`sk_test_...`).
+3. From your application's home page, copy the **Frontend API URL**
+   (looks like `https://clean-walrus-12.clerk.accounts.dev`). This is
+   the JWT `iss` — the backend verifies tokens against it.
+
+### Wire it into `.env` files
+
+`frontend/.env.local`:
+
+```bash
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
+CLERK_SECRET_KEY=sk_test_...
+NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in
+NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
+NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL=/denials/decode
+NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL=/denials/decode
+```
+
+`backend/.env`:
+
+```bash
+CLERK_JWT_ISSUER=https://clean-walrus-12.clerk.accounts.dev
+# CLERK_JWT_AUDIENCE=  # leave blank — Clerk's default session token has no aud
+```
+
+The backend verifies the RS256 signature against
+`${CLERK_JWT_ISSUER}/.well-known/jwks.json`, caches the JWKS in-process
+for an hour, and rejects any token whose `iss` doesn't match.
+
+### Optional: include the user's email in the JWT
+
+The default Clerk session template doesn't include the email. The
+backend falls back to a synthetic placeholder
+(`<clerk_user_id>@users.noreply.clerk`) when provisioning, which is fine
+for MVP but unhelpful for support and any later "email this user"
+features. To wire the real email in:
+
+1. **Dashboard → Sessions → Customize session token**
+2. Add `"email": "{{user.primary_email_address}}"` to the JSON.
+3. Save. New JWTs include the claim within a minute (token TTL).
+
+### Architecture
+
+- **Frontend**: `<ClerkProvider>` wraps the QueryClient in
+  `components/providers.tsx`. `middleware.ts` uses `clerkMiddleware` +
+  `createRouteMatcher` to gate `/denials(.*)` (allowlist style — new
+  feature routes default to public unless their pattern is added).
+  `components/auth-header.tsx` shows sign-in/up CTAs or the
+  `<UserButton/>` depending on session state. The denials page calls
+  `useAuth().getToken()` and forwards the JWT as a Bearer token.
+- **Backend**: `app/auth/clerk.py` wraps `PyJWT`'s `PyJWKClient` — RS256
+  verification against the cached JWKS, `iss`/`exp`/`nbf` checks.
+  `app/auth/deps.py::get_current_user` is the dependency every protected
+  route uses; it parses the bearer header, verifies, then calls
+  `UserRepository.get_or_create` (JIT provisioning — see below). The
+  resolved `User.id` is also set on `request.state.user_id` so slowapi's
+  rate limiter keys per-user, not per-IP.
+- **JIT provisioning**: on first sign-in, `users` and `organizations`
+  rows are created in one transaction. Solo signups get a personal
+  organization on the `free` plan. We chose JIT over a Clerk webhook
+  because it's smaller surface area (no public endpoint, no signing
+  secret, no retry/idempotency story) — a webhook can be layered on
+  later if/when we need `user.deleted` / `user.updated` events.
+- **Database**: see migration
+  `backend/app/db/migrations/0002_users_organizations.sql`. Apply with:
+
+  ```bash
+  docker compose exec postgres \
+    psql -U rcm -d rcm -f /app/app/db/migrations/0002_users_organizations.sql
+  ```
+
+- **LLM cost attribution**: the surrogate `users.id` is passed to
+  `LLMGateway.complete(user_id=...)` and persisted to `llm_calls.user_id`,
+  so per-user cost reports come for free.
+
+### What's protected
+
+| Endpoint                       | Auth required | Notes                         |
+| ------------------------------ | ------------- | ----------------------------- |
+| `GET /health`                  | No            | Liveness probe stays public.  |
+| `POST /api/v1/denials/explain` | Yes (Bearer)  | 401 on missing/invalid token. |
+
+### Frontend routes
+
+| Route             | Visibility | Notes                                        |
+| ----------------- | ---------- | -------------------------------------------- |
+| `/`               | Public     | Health-check landing.                        |
+| `/sign-in/*`      | Public     | Clerk-hosted `<SignIn/>`.                    |
+| `/sign-up/*`      | Public     | Clerk-hosted `<SignUp/>`.                    |
+| `/denials/*`      | Protected  | Middleware redirects to `/sign-in` if anon.  |
+
+### Tests
+
+Auth coverage lives in [`backend/tests/auth/`](backend/tests/auth/):
+`FakeVerifier` and `FakeUserRepository` are installed via FastAPI's
+dependency overrides, so Clerk is never contacted from CI. Covers 401
+for missing / unknown / non-Bearer tokens, 200 for a valid token, JIT
+idempotency, and propagation of the surrogate `user_id` into the LLM
+gateway.
+
+```bash
+make test-backend
+```
+
+---
+
 ## Next steps
 
-The next milestone is Clerk-based auth (component #5), at which point the
-rate limiter switches from IP-keyed to user-id-keyed and the Denial Decoder
-page gains a sign-in wall.
+The next milestone is the Prior Auth Letter Builder (component #6).
